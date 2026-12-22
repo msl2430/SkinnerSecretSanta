@@ -22,11 +22,26 @@ export function findMemberByEmail(members, rawEmail) {
 
 export async function handleApiRequest({ method, path, body, getState, saveState, env }) {
   const state = await getState();
+  const isSeasonClosed = String(env?.SEASON_CLOSED || '').trim().toLowerCase() === 'true';
+    const reopenLabel = (env?.SEASON_REOPEN_LABEL || '').trim() || 'November 2027';
 
   // GET /api/state (Admin or initial metadata)
-  if (method === 'GET' && path === '/api/state') {
-    return { status: 200, data: state };
+  if (method === 'GET' && path === '/api/status') {
+      return {
+          status: 200,
+          data: {
+              seasonClosed: isSeasonClosed,
+              reopenLabel,
+              activeYear: state.activeYear,
+              lastDrawYear: state.lastOfficialDrawYear || state.activeYear - 1
+          }
+      };
   }
+
+    // GET /api/state (Full database for Admin Portal & JSON backup)
+    if (method === 'GET' && path === '/api/state') {
+        return { status: 200, data: state };
+    }
 
   // POST /api/login
   if (method === 'POST' && path === '/api/login') {
@@ -46,6 +61,15 @@ export async function handleApiRequest({ method, path, body, getState, saveState
       member.email.toLowerCase() === ADMIN_EMAIL ||
       (body?.email || '').trim().toLowerCase() === ADMIN_EMAIL;
 
+    if (isSeasonClosed && !isAdmin) {
+        return {
+            status: 403,
+            data: {
+                error: `Skinner Family Secret Santa is closed until ${reopenLabel}.`
+            }
+        };
+    }
+
     return {
       status: 200,
       data: {
@@ -60,6 +84,14 @@ export async function handleApiRequest({ method, path, body, getState, saveState
 
   // POST /api/save (Member saves their own wishlist, sizes, doNotBuy, and suggestionsForSpouse)
   if (method === 'POST' && path === '/api/save') {
+    if (isSeasonClosed) {
+        return {
+            status: 403,
+            data: {
+                error: `Wishlists are locked while Secret Santa is closed until ${reopenLabel}.`
+            }
+        };
+    }
     const memberId = Number(body?.id);
     const idx = state.members.findIndex((m) => m.id === memberId);
     if (idx === -1) {
@@ -164,6 +196,15 @@ export async function handleApiRequest({ method, path, body, getState, saveState
 
   // POST /api/admin/draw (Runs the solver; either Dry Run -> me@mikeslevine.com or Official Draw -> everyone + roll exclusions)
   if (method === 'POST' && path === '/api/admin/draw') {
+    if (isSeasonClosed) {
+        return {
+            status: 403,
+            data: {
+                error: 'Draws are disabled while SEASON_CLOSED is set to true.'
+            }
+        };
+    }
+
     const isTest = Boolean(body?.isTest);
     const sendEmails = body?.sendEmails !== false;
 
